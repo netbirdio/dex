@@ -456,8 +456,9 @@ func (s *Server) handleConnectorLogin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		if !prompt.Login() {
-			// Normal flow: try session-based login (skip if prompt=login forces re-auth).
+		if !prompt.Login() && !prompt.SelectAccount() {
+			// Normal flow: try session-based login. Skip it if prompt=login forces re-auth, or if
+			// prompt=select_account lets the user pick another account, which can be on this connector.
 			if redirectURL, ok := s.trySessionLoginWithSession(ctx, r, w, authReq, session); ok {
 				if redirectURL != "" {
 					http.Redirect(w, r, redirectURL, http.StatusSeeOther)
