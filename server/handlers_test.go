@@ -2124,6 +2124,88 @@ func TestHandleAuthorizationSessionSkipsConnectorSelection(t *testing.T) {
 	})
 }
 
+func TestHandleConnectorLoginSessionReuse(t *testing.T) {
+	ctx := t.Context()
+
+	client := storage.Client{
+		ID:           "test-client",
+		Secret:       "secret",
+		RedirectURIs: []string{"https://example.com/callback"},
+		Name:         "Test Client",
+	}
+
+	tests := []struct {
+		name      string
+		prompt    string
+		wantReuse bool
+	}{
+		{name: "no prompt reuses the session", prompt: "", wantReuse: true},
+		{name: "prompt=login asks again", prompt: "login"},
+		{name: "prompt=select_account asks again", prompt: "select_account"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			httpServer, s := newTestServerMultipleConnectors(t, func(c *Config) {
+				c.SessionConfig = &SessionConfig{
+					CookieName:        "dex_session",
+					AbsoluteLifetime:  24 * time.Hour,
+					ValidIfNotUsedFor: 1 * time.Hour,
+				}
+			})
+			defer httpServer.Close()
+			require.NoError(t, s.storage.CreateClient(ctx, client))
+
+			now := time.Now()
+			require.NoError(t, s.storage.CreateUserIdentity(ctx, storage.UserIdentity{
+				UserID:      "user1",
+				ConnectorID: "mock",
+				Claims:      storage.Claims{UserID: "user1", Username: "user1", Email: "user1@example.com"},
+				CreatedAt:   now.Add(-1 * time.Hour),
+				LastLogin:   now.Add(-30 * time.Minute),
+			}))
+			require.NoError(t, s.storage.CreateAuthSession(ctx, storage.AuthSession{
+				UserID:      "user1",
+				ConnectorID: "mock",
+				Nonce:       "test-nonce",
+				ClientStates: map[string]*storage.ClientAuthState{
+					client.ID: {Active: true, ExpiresAt: now.Add(24 * time.Hour), LastActivity: now.Add(-5 * time.Minute)},
+				},
+				CreatedAt:      now.Add(-30 * time.Minute),
+				LastActivity:   now.Add(-5 * time.Minute),
+				AbsoluteExpiry: now.Add(24 * time.Hour),
+				IdleExpiry:     now.Add(1 * time.Hour),
+			}))
+
+			params := url.Values{
+				"client_id":     {client.ID},
+				"redirect_uri":  {client.RedirectURIs[0]},
+				"response_type": {"code"},
+				"scope":         {"openid"},
+			}
+			if tc.prompt != "" {
+				params.Set("prompt", tc.prompt)
+			}
+
+			rr := httptest.NewRecorder()
+			req := httptest.NewRequest("GET", "/auth/mock?"+params.Encode(), nil)
+			req.AddCookie(&http.Cookie{
+				Name:  "dex_session",
+				Value: sessionCookieValue("user1", "mock", "test-nonce", nil),
+			})
+			s.ServeHTTP(rr, req)
+
+			location := rr.Header().Get("Location")
+			if tc.wantReuse {
+				require.Contains(t, location, client.RedirectURIs[0]+"?code=", "the session should sign the user in")
+				return
+			}
+			// The mock connector's login starts at Dex's own callback.
+			require.Contains(t, location, httpServer.URL+"/callback?state=", "the connector's login should start")
+		})
+	}
+}
+
 func TestHandleAuthorizationWithoutAllowedConnectors(t *testing.T) {
 	ctx := t.Context()
 
