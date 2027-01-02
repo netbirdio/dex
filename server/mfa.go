@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"image/png"
 	"net/http"
@@ -371,6 +372,9 @@ func (s *Server) completeMFAStep(ctx context.Context, authReq storage.AuthReques
 
 	// All authenticators completed — mark as validated.
 	if err := s.storage.UpdateAuthRequest(ctx, authReq.ID, func(old storage.AuthRequest) (storage.AuthRequest, error) {
+		if old.Claims.UserID != authReq.Claims.UserID || old.ConnectorID != authReq.ConnectorID {
+			return old, errors.New("another user logged in during the MFA step")
+		}
 		old.MFAValidated = true
 		return old, nil
 	}); err != nil {

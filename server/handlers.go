@@ -785,6 +785,8 @@ func (s *Server) finalizeLogin(ctx context.Context, identity connector.Identity,
 
 	updater := func(a storage.AuthRequest) (storage.AuthRequest, error) {
 		a.LoggedIn = true
+		// A finished MFA step belongs to the previous login of this request.
+		a.MFAValidated = false
 		a.Claims = claims
 		a.ConnectorData = identity.ConnectorData
 		a.AuthTime = s.now()
