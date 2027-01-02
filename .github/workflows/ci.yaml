@@ -205,6 +205,8 @@ jobs:
 
   artifacts:
     name: Artifacts
+    # NetBird uses Dex as a Go library, so this fork doesn't build images.
+    if: github.repository == 'dexidp/dex'
     uses: ./.github/workflows/artifacts.yaml
     with:
       publish: ${{ github.event_name == 'push' }}
